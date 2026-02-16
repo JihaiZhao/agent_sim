@@ -58,6 +58,10 @@ def main(
         env_cfg.set_scene(scene)
     sim_env = gym.make(env, cfg=env_cfg)
     sim_env.reset()
+    # Settle dropped objects before starting (LLM-generated scenes only)
+    if prompt is not None:
+        from sim_evals.environments.scene_utils import settle_objects
+        settle_objects(sim_env.unwrapped)
     sim_env.reset()  # second reset for RTX sensor / texture warmup
 
     # Keep the simulation running until the user closes it (render only, no physics step)

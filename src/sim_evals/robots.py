@@ -19,6 +19,8 @@ ROBOT_REGISTRY = {
         "gripper_open": 0.04,
         "gripper_close": 0.0,
         "ee_link": "panda_hand",
+        "table_distance": 0.50,
+        "reach": 0.85,
     },
     "ur10": {
         "cfg_import": ("isaaclab_assets.robots", "UR10_CFG"),
@@ -32,6 +34,8 @@ ROBOT_REGISTRY = {
         "gripper_open": None,
         "gripper_close": None,
         "ee_link": "ee_link",
+        "table_distance": 0.65,
+        "reach": 1.30,
     },
     "kinova_7dof": {
         "cfg_import": ("isaaclab_assets.robots", "KINOVA_JACO2_N7S300_CFG"),
@@ -49,6 +53,8 @@ ROBOT_REGISTRY = {
         "gripper_open": 0.0,
         "gripper_close": 1.3,
         "ee_link": "j2n7s300_end_effector",
+        "table_distance": 0.50,
+        "reach": 0.90,
     },
     "kinova_6dof": {
         "cfg_import": ("isaaclab_assets.robots", "KINOVA_JACO2_N6S300_CFG"),
@@ -65,6 +71,8 @@ ROBOT_REGISTRY = {
         "gripper_open": 0.0,
         "gripper_close": 1.3,
         "ee_link": "j2n6s300_end_effector",
+        "table_distance": 0.50,
+        "reach": 0.90,
     },
     "kinova_gen3": {
         "cfg_import": ("isaaclab_assets.robots", "KINOVA_GEN3_N7_CFG"),
@@ -78,6 +86,8 @@ ROBOT_REGISTRY = {
         "gripper_open": None,
         "gripper_close": None,
         "ee_link": "EndEffector_Link",
+        "table_distance": 0.50,
+        "reach": 0.90,
     },
     "sawyer": {
         "cfg_import": ("isaaclab_assets.robots", "SAWYER_CFG"),
@@ -91,6 +101,8 @@ ROBOT_REGISTRY = {
         "gripper_open": None,
         "gripper_close": None,
         "ee_link": "right_hand",
+        "table_distance": 0.60,
+        "reach": 1.26,
     },
 }
 

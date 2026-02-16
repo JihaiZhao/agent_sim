@@ -4,12 +4,9 @@ import isaaclab.sim as sim_utils
 import isaaclab.envs.mdp as mdp
 
 from pathlib import Path
-from pxr import Usd, UsdPhysics
 
-from isaaclab.envs.mdp.actions.actions_cfg import BinaryJointPositionActionCfg
-from isaaclab.envs.mdp.actions.binary_joint_actions import BinaryJointPositionAction
 from isaaclab.utils import configclass, noise
-from isaaclab.assets import AssetBaseCfg, ArticulationCfg, RigidObjectCfg
+from isaaclab.assets import AssetBaseCfg, ArticulationCfg
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
@@ -18,6 +15,12 @@ from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.envs import ManagerBasedRLEnv, ManagerBasedRLEnvCfg
 from isaaclab.sensors import CameraCfg
+
+from .scene_utils import (
+    BinaryJointPositionZeroToOneActionCfg,
+    build_dynamic_scene,
+    build_random_scene,
+)
 
 DATA_PATH = Path(__file__).parent / "../../../assets/"
 
@@ -74,150 +77,12 @@ class SceneCfg(InteractiveSceneCfg):
     wrist_cam: CameraCfg | None = None
 
     def dynamic_scene(self, scene_name: str):
-        environment_path = DATA_PATH / f"scene{scene_name}.usd"
-        scene = AssetBaseCfg(
-                prim_path="{ENV_REGEX_NS}/scene",
-                spawn=sim_utils.UsdFileCfg(
-                    usd_path=str(environment_path),
-                    ),
-                )
-        self.scene = scene
+        build_dynamic_scene(self, scene_name, DATA_PATH)
 
-        stage = Usd.Stage.Open(str(environment_path))
-        scene_prim = stage.GetPrimAtPath("/World")
-        children = scene_prim.GetChildren()
-
-        for child in children:
-            if not UsdPhysics.RigidBodyAPI(child):
-                continue
-
-            name = child.GetName()
-            print(f"Found rigid body: {name}")
-            pos = child.GetAttribute("xformOp:translate").Get()
-            rot = child.GetAttribute("xformOp:orient").Get()
-            rot = (rot.GetReal(), rot.GetImaginary()[0], rot.GetImaginary()[1], rot.GetImaginary()[2])
-            asset = RigidObjectCfg(
-                        prim_path=f"{{ENV_REGEX_NS}}/scene/{name}",
-                        spawn=None,
-                        init_state=RigidObjectCfg.InitialStateCfg(
-                            pos=pos,
-                            rot=rot,
-                        ),
-                    )
-            setattr(self, name, asset)
-
-    def random_scene(self, objects: list[dict]):
-        TABLE_CENTER = (0.5, 0.0)
-
-        # Spawn table in front of the robot
-        self.table = AssetBaseCfg(
-            prim_path="{ENV_REGEX_NS}/table",
-            spawn=sim_utils.UsdFileCfg(usd_path=str(DATA_PATH / "table.usd")),
-            init_state=AssetBaseCfg.InitialStateCfg(pos=(TABLE_CENTER[0], TABLE_CENTER[1], 0.0)),
-        )
-
-        # Post-process object positions: LLM gives x,y relative to table center
-        # z = generous drop height; gravity + collision settle objects on the table
-        DROP_HEIGHT = 1.0
-        for obj in objects:
-            pos = obj.get("position", [0, 0])
-            lx = float(pos[0]) if len(pos) > 0 else 0.0
-            ly = float(pos[1]) if len(pos) > 1 else 0.0
-            lx = max(-0.15, min(0.15, lx))
-            ly = max(-0.15, min(0.15, ly))
-            obj["position"] = (TABLE_CENTER[0] + lx, TABLE_CENTER[1] + ly, DROP_HEIGHT)
-
-        shape_map = {
-            "cube": lambda o: sim_utils.CuboidCfg(
-                size=tuple(o["size"]),
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "sphere": lambda o: sim_utils.SphereCfg(
-                radius=o["size"][0],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "cylinder": lambda o: sim_utils.CylinderCfg(
-                radius=o["size"][0],
-                height=o["size"][1],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "cone": lambda o: sim_utils.ConeCfg(
-                radius=o["size"][0],
-                height=o["size"][1],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "capsule": lambda o: sim_utils.CapsuleCfg(
-                radius=o["size"][0],
-                height=o["size"][1],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-        }
-
-        for obj in objects:
-            obj["color"] = tuple(float(c) for c in obj["color"])
-            obj["size"] = [float(s) for s in obj["size"]]
-            obj["position"] = tuple(float(p) for p in obj["position"])
-            rot = tuple(float(r) for r in obj.get("rotation", (1, 0, 0, 0)))
-            print(f"Spawning object: {obj['name']} shape={obj['shape']} size={obj['size']} pos={obj['position']} color={obj['color']}")
-            spawn_cfg = shape_map[obj["shape"]](obj)
-            asset = RigidObjectCfg(
-                prim_path=f"{{ENV_REGEX_NS}}/{obj['name']}",
-                spawn=spawn_cfg,
-                init_state=RigidObjectCfg.InitialStateCfg(
-                    pos=tuple(obj["position"]),
-                    rot=rot,
-                ),
-            )
-            setattr(self, obj["name"], asset)
-
-
-class BinaryJointPositionZeroToOneAction(BinaryJointPositionAction):
-    # override
-    def process_actions(self, actions: torch.Tensor):
-        # store the raw actions
-        self._raw_actions[:] = actions
-        # compute the binary mask
-        if actions.dtype == torch.bool:
-            # true: close, false: open
-            binary_mask = actions == 0
-        else:
-            # true: close, false: open
-            binary_mask = actions > 0.5
-        # compute the command
-        self._processed_actions = torch.where(
-            binary_mask, self._close_command, self._open_command
-        )
-        if self.cfg.clip is not None:
-            self._processed_actions = torch.clamp(
-                self._processed_actions,
-                min=self._clip[:, :, 0],
-                max=self._clip[:, :, 1],
-            )
-
-
-@configclass
-class BinaryJointPositionZeroToOneActionCfg(BinaryJointPositionActionCfg):
-    """Configuration for the binary joint position action term.
-
-    See :class:`BinaryJointPositionAction` for more details.
-    """
-
-    class_type = BinaryJointPositionZeroToOneAction
+    def random_scene(self, objects: list[dict], table_center: tuple[float, float] = (0.5, 0.0),
+                     robot_reach: float | None = None):
+        build_random_scene(self, objects, table_center=table_center,
+                          robot_reach=robot_reach, data_path=DATA_PATH)
 
 
 @configclass
@@ -423,4 +288,8 @@ class EnvCfg(ManagerBasedRLEnvCfg):
             from sim_evals.scene_gen import parse_prompt
             robot_name, objects = parse_prompt(scene_input)
             self.set_robot(robot_name)
-            self.scene.random_scene(objects)
+            # Use per-robot table distance and reach
+            info = _active_robot_info
+            table_x = info.get("table_distance", 0.5)
+            reach = info.get("reach")
+            self.scene.random_scene(objects, table_center=(table_x, 0.0), robot_reach=reach)

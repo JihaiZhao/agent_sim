@@ -1,18 +1,11 @@
-import torch
 import isaaclab.sim as sim_utils
 import isaaclab.envs.mdp as mdp
 import numpy as np
 
-from typing import List
 from pathlib import Path
-from pxr import Usd, UsdPhysics
 
-from isaaclab.envs.mdp.actions.actions_cfg import BinaryJointPositionActionCfg
-from isaaclab.envs.mdp.actions.binary_joint_actions import BinaryJointPositionAction
-from isaaclab.envs.mdp.actions.joint_actions import JointAction
 from isaaclab.utils import configclass, noise
-from isaaclab.assets import AssetBaseCfg, ArticulationCfg, RigidObjectCfg
-from isaaclab.actuators import ImplicitActuatorCfg
+from isaaclab.assets import AssetBaseCfg
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
@@ -23,6 +16,11 @@ from isaaclab.envs import ManagerBasedRLEnv, ManagerBasedRLEnvCfg
 from isaaclab.sensors import CameraCfg
 
 from .nvidia_droid import NVIDIA_DROID
+from .scene_utils import (
+    BinaryJointPositionZeroToOneActionCfg,
+    build_dynamic_scene,
+    build_random_scene,
+)
 
 DATA_PATH = Path(__file__).parent / "../../../assets/"
 
@@ -87,154 +85,11 @@ class SceneCfg(InteractiveSceneCfg):
     )
 
     def dynamic_scene(self, scene_name: str):
-        environment_path = DATA_PATH / f"scene{scene_name}.usd"
-        scene = AssetBaseCfg(
-                prim_path="{ENV_REGEX_NS}/scene",
-                spawn = sim_utils.UsdFileCfg(
-                    usd_path=str(environment_path),
-                    ),
-                )
-        self.scene = scene
-
-        stage = Usd.Stage.Open(
-            str(environment_path)
-        )
-        scene_prim = stage.GetPrimAtPath("/World")
-        children = scene_prim.GetChildren()
-
-        for child in children:
-            # if rigid body
-            if not UsdPhysics.RigidBodyAPI(child):
-                continue
-
-            name = child.GetName()
-            print(f"Found rigid body: {name}")
-            pos = child.GetAttribute("xformOp:translate").Get()
-            rot = child.GetAttribute("xformOp:orient").Get()
-            rot = (rot.GetReal(), rot.GetImaginary()[0], rot.GetImaginary()[1], rot.GetImaginary()[2])
-            asset = RigidObjectCfg(
-                        prim_path=f"{{ENV_REGEX_NS}}/scene/{name}",
-                        spawn=None,
-                        init_state=RigidObjectCfg.InitialStateCfg(
-                            pos=pos,
-                            rot=rot,
-                        ),
-                    )
-            setattr(self, name, asset)
+        build_dynamic_scene(self, scene_name, DATA_PATH)
 
     def random_scene(self, objects: list[dict]):
-        TABLE_CENTER = (0.5, 0.0)
+        build_random_scene(self, objects, data_path=DATA_PATH)
 
-        # Spawn table in front of the robot
-        self.table = AssetBaseCfg(
-            prim_path="{ENV_REGEX_NS}/table",
-            spawn=sim_utils.UsdFileCfg(usd_path=str(DATA_PATH / "table.usd")),
-            init_state=AssetBaseCfg.InitialStateCfg(pos=(TABLE_CENTER[0], TABLE_CENTER[1], 0.0)),
-        )
-
-        # Post-process object positions: LLM gives x,y relative to table center
-        # z = generous drop height; gravity + collision settle objects on the table
-        DROP_HEIGHT = 1.0
-        for obj in objects:
-            pos = obj.get("position", [0, 0])
-            lx = float(pos[0]) if len(pos) > 0 else 0.0
-            ly = float(pos[1]) if len(pos) > 1 else 0.0
-            lx = max(-0.15, min(0.15, lx))
-            ly = max(-0.15, min(0.15, ly))
-            obj["position"] = (TABLE_CENTER[0] + lx, TABLE_CENTER[1] + ly, DROP_HEIGHT)
-
-        shape_map = {
-            "cube": lambda o: sim_utils.CuboidCfg(
-                size=tuple(o["size"]),
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "sphere": lambda o: sim_utils.SphereCfg(
-                radius=o["size"][0],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "cylinder": lambda o: sim_utils.CylinderCfg(
-                radius=o["size"][0],
-                height=o["size"][1],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "cone": lambda o: sim_utils.ConeCfg(
-                radius=o["size"][0],
-                height=o["size"][1],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-            "capsule": lambda o: sim_utils.CapsuleCfg(
-                radius=o["size"][0],
-                height=o["size"][1],
-                visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(o["color"])),
-                rigid_props=sim_utils.RigidBodyPropertiesCfg(),
-                mass_props=sim_utils.MassPropertiesCfg(mass=0.1),
-                collision_props=sim_utils.CollisionPropertiesCfg(),
-            ),
-        }
-
-        for obj in objects:
-            # Ensure all numeric values are floats (LLM may return ints)
-            obj["color"] = tuple(float(c) for c in obj["color"])
-            obj["size"] = [float(s) for s in obj["size"]]
-            obj["position"] = tuple(float(p) for p in obj["position"])
-            rot = tuple(float(r) for r in obj.get("rotation", (1, 0, 0, 0)))
-            print(f"Spawning object: {obj['name']} shape={obj['shape']} size={obj['size']} pos={obj['position']} color={obj['color']}")
-            spawn_cfg = shape_map[obj["shape"]](obj)
-            asset = RigidObjectCfg(
-                prim_path=f"{{ENV_REGEX_NS}}/{obj['name']}",
-                spawn=spawn_cfg,
-                init_state=RigidObjectCfg.InitialStateCfg(
-                    pos=tuple(obj["position"]),
-                    rot=rot,
-                ),
-            )
-            setattr(self, obj["name"], asset)
-
-
-class BinaryJointPositionZeroToOneAction(BinaryJointPositionAction):
-    # override
-    def process_actions(self, actions: torch.Tensor):
-        # store the raw actions
-        self._raw_actions[:] = actions
-        # compute the binary mask
-        if actions.dtype == torch.bool:
-            # true: close, false: open
-            binary_mask = actions == 0
-        else:
-            # true: close, false: open
-            binary_mask = actions > 0.5
-        # compute the command
-        self._processed_actions = torch.where(
-            binary_mask, self._close_command, self._open_command
-        )
-        if self.cfg.clip is not None:
-            self._processed_actions = torch.clamp(
-                self._processed_actions,
-                min=self._clip[:, :, 0],
-                max=self._clip[:, :, 1],
-            )
-
-
-@configclass
-class BinaryJointPositionZeroToOneActionCfg(BinaryJointPositionActionCfg):
-    """Configuration for the binary joint position action term.
-
-    See :class:`BinaryJointPositionAction` for more details.
-    """
-
-    class_type = BinaryJointPositionZeroToOneAction
 
 @configclass
 class ActionCfg:
@@ -265,7 +120,7 @@ def arm_joint_pos(
         "panda_joint6",
         "panda_joint7",
     ]
-    # get joint inidices
+    # get joint indices
     joint_indices = [
         i for i, name in enumerate(robot.data.joint_names) if name in joint_names
     ]
@@ -384,13 +239,11 @@ class EnvCfg(ManagerBasedRLEnvCfg):
         self.sim.physx.gpu_collision_stack_size = 2**30
         self.rerender_on_reset = True
 
-    
+
     def set_scene(self, scene_input):
         if isinstance(scene_input, int):
             self.scene.dynamic_scene(str(scene_input))
         else:
             from sim_evals.scene_gen import parse_prompt
-            objects = parse_prompt(scene_input)
+            _robot_name, objects = parse_prompt(scene_input)
             self.scene.random_scene(objects)
-
-

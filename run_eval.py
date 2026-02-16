@@ -76,6 +76,10 @@ def main(
 
     env = gym.make("DROID", cfg=env_cfg)
     obs, _ = env.reset()
+    # Settle dropped objects before starting (LLM-generated scenes only)
+    if prompt is not None:
+        from sim_evals.environments.scene_utils import settle_objects
+        settle_objects(env.unwrapped)
     obs, _ = env.reset()  # Second reset for RTX sensor warmup
 
     # Connect to policy server
